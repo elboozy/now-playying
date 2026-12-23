@@ -65,12 +65,13 @@ body.playing #play .q{display:block}
 body.awake #progress,#progress:focus-within{opacity:.9}
 #login,#back{background:#111;border-color:#fff3}
 #meta{font-size:11px;opacity:.6}
-#recent{display:flex;gap:6px}
-#recent img{width:30px;height:30px;border-radius:50%;opacity:.7}
 #exit{display:none;position:fixed;right:12px;bottom:10px;z-index:4;font-size:11px;padding:5px 12px;opacity:0;transition:opacity .8s}
-body.ambient :is(#title,#meta,#recent,#progress,#login,#back,details){display:none}
+body.ambient :is(#title,#meta,#progress,#login,#back,details){display:none}
 body.ambient #exit{display:block}
 body.ambient.awake #exit{opacity:.6}
 body.ambient #side{padding-top:0;padding-bottom:0}
 body.ambient #lyrics{margin:0;font-size:clamp(1.6rem,3.4vw,3.4rem)}
 @media(orientation:landscape){body.ambient{--r:min(50vw,72vh)}}
+body.changing #record.on + #arm{transform:none}
+#side{background:linear-gradient(90deg,#0000,#0009 25%,#000b)}
+@media(orientation:portrait){#side{background:linear-gradient(#0000,#0009 20%,#000b)}}
