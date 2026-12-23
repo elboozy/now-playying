@@ -39,11 +39,11 @@ function shader(type, src){ const s = gl.createShader(type); gl.shaderSource(s, 
 const prog = gl.createProgram();
 gl.attachShader(prog, shader(gl.VERTEX_SHADER, "attribute vec2 a;void main(){gl_Position=vec4(a,0,1);}"));
 gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, `precision mediump float;
-uniform sampler2D img; uniform vec2 res, c; uniform float R, t, asp, scroll, oldAsp, fade;
+uniform sampler2D img; uniform vec2 res, c; uniform float R, t, asp, scroll, oldAsp, fade, oldScroll;
 uniform sampler2D old;
-vec3 cover(sampler2D tex, vec2 p, float ratio){
+vec3 cover(sampler2D tex, vec2 p, float ratio, float shift){
   float w = min(res.x, res.y * ratio);
-  return texture2D(tex, (p - res * .5) / vec2(w, w / ratio) + vec2(.5 + scroll, .5)).rgb;
+  return texture2D(tex, (p - res * .5) / vec2(w, w / ratio) + vec2(.5 + shift, .5)).rgb;
 }
 void main(){
   vec2 p = vec2(gl_FragCoord.x, res.y - gl_FragCoord.y), v = p - c;
@@ -53,7 +53,7 @@ void main(){
     v = mat2(cos(a), sin(a), -sin(a), cos(a)) * v * (.65 + .35 * d * d * d);
     v += normalize(v + .001) * sin(r * .09 - t * 4.0) * 7.0;
   }
-  gl_FragColor = vec4(mix(cover(old, c + v, oldAsp), cover(img, c + v, asp), fade) * .7, 1);
+  gl_FragColor = vec4(mix(cover(old, c + v, oldAsp, oldScroll), cover(img, c + v, asp, scroll), fade) * .7, 1);
 }`));
 gl.linkProgram(prog); gl.useProgram(prog);
 gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
@@ -105,7 +105,7 @@ function setPhoto(url, ratio){
     const small = document.createElement("canvas");
     small.width = small.height = 1024;
     small.getContext("2d").drawImage(img, 0, 0, small.width, small.height);
-    texture(small, ratio || img.width / img.height);
+    art = { source: small, ratio: ratio || img.width / img.height };
     picture = small;
     tint(small);
   };
@@ -115,6 +115,16 @@ const start = document.createElement("canvas"); start.width = start.height = 256
 const g = start.getContext("2d");
 ["#3a1c71","#d76d77","#ffaf7b","#1c6e8c"].forEach((c, i) => { g.fillStyle = c; g.fillRect(i * 64, 0, 64, 256); });
 texture(start);
+
+// The cat fills the background while nothing is playing
+let art = { source: start, ratio: 1 }, idleCat = null, scrolled = 0;
+const catImage = new Image();
+catImage.onload = () => {
+  const c = document.createElement("canvas"); c.width = c.height = 1024;
+  c.getContext("2d").drawImage(catImage, 0, 0, 1024, 1024);
+  idleCat = { source: c, ratio: catImage.width / catImage.height };
+};
+catImage.src = "cat.jpg";
 
 // ----- Animation: warp, word reveal, scroll -----
 function frame(now){
@@ -130,10 +140,16 @@ function frame(now){
   gl.uniform2f(U("c"), box.offsetLeft + box.offsetWidth / 2, box.offsetTop + box.offsetHeight / 2);
   gl.uniform1f(U("R"), box.offsetWidth / 2);
   gl.uniform1f(U("t"), warpTime);
+  const idle = !manual && !playing && idleCat, wanted = idle || art;
+  if (shown !== wanted.source) {
+    gl.uniform1f(U("oldScroll"), scrolled);
+    texture(wanted.source, wanted.ratio);
+  }
   gl.uniform1f(U("asp"), aspect);
   gl.uniform1f(U("oldAsp"), oldAspect);
   gl.uniform1f(U("fade"), fade);
-  gl.uniform1f(U("scroll"), (warpTime * .03) % 2);
+  scrolled = idle ? 0 : (warpTime * .03) % 2;
+  gl.uniform1f(U("scroll"), scrolled);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
   const at = pos + offset;
@@ -357,7 +373,7 @@ async function loadLyrics(song){
       album_name: song.album.name, duration: Math.round(song.duration_ms / 1000)
     }));
     let data = res.ok ? await res.json() : {};
-    if (!data.syncedLyrics && !data.plainLyrics) data = await search(song);
+    if (!data.instrumental && !data.syncedLyrics && !data.plainLyrics) data = await search(song);
     if (id !== trackId || manual) return;
     if (data.syncedLyrics) {
       show(data.syncedLyrics.split("\n").map(row => {
@@ -365,10 +381,10 @@ async function loadLyrics(song){
         return m && { time: m[1] * 60 + +m[2], text: m[3] || "♪" };
       }).filter(Boolean));
     } else {
-      show(timed((data.plainLyrics || "No lyrics found for this one.").replace(/^\[[a-z]+:.*\]$/gim, "")));
+      show(timed((data.plainLyrics || "").replace(/^\[[a-z]+:.*\]$/gim, "")));
     }
   } catch (e) {
-    show(timed("Lyrics didn't load."));
+    show([]);
   }
 }
 
