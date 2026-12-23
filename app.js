@@ -39,7 +39,12 @@ function shader(type, src){ const s = gl.createShader(type); gl.shaderSource(s, 
 const prog = gl.createProgram();
 gl.attachShader(prog, shader(gl.VERTEX_SHADER, "attribute vec2 a;void main(){gl_Position=vec4(a,0,1);}"));
 gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, `precision mediump float;
-uniform sampler2D img; uniform vec2 res, c; uniform float R, t, asp, scroll;
+uniform sampler2D img; uniform vec2 res, c; uniform float R, t, asp, scroll, oldAsp, fade;
+uniform sampler2D old;
+vec3 cover(sampler2D tex, vec2 p, float ratio){
+  float w = min(res.x, res.y * ratio);
+  return texture2D(tex, (p - res * .5) / vec2(w, w / ratio) + vec2(.5 + scroll, .5)).rgb;
+}
 void main(){
   vec2 p = vec2(gl_FragCoord.x, res.y - gl_FragCoord.y), v = p - c;
   float r = length(v), d = r / R;
@@ -48,23 +53,36 @@ void main(){
     v = mat2(cos(a), sin(a), -sin(a), cos(a)) * v * (.65 + .35 * d * d * d);
     v += normalize(v + .001) * sin(r * .09 - t * 4.0) * 7.0;
   }
-  float w = min(res.x, res.y * asp);
-  vec2 uv = (c + v - res * .5) / vec2(w, w / asp) + .5;
-  uv.x += scroll;
-  gl_FragColor = vec4(texture2D(img, uv).rgb * .7, 1);
+  gl_FragColor = vec4(mix(cover(old, c + v, oldAsp), cover(img, c + v, asp), fade) * .7, 1);
 }`));
 gl.linkProgram(prog); gl.useProgram(prog);
 gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
 gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), gl.STATIC_DRAW);
 gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.MIRRORED_REPEAT);
-gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+const textures = [0, 1].map(unit => {
+  gl.activeTexture(gl.TEXTURE0 + unit);
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.MIRRORED_REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  return tex;
+});
 const U = n => gl.getUniformLocation(prog, n);
-let aspect = 1, warpTime = 0;
-function texture(source){
-  aspect = source.width / source.height;
+let aspect = 1, oldAspect = 1, warpTime = 0, fade = 1, shown = null;
+gl.uniform1i(U("img"), 0); gl.uniform1i(U("old"), 1);
+function upload(unit, source){
+  gl.activeTexture(gl.TEXTURE0 + unit);
+  gl.bindTexture(gl.TEXTURE_2D, textures[unit]);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, source);
+}
+// The previous picture moves to the second slot so the new one can fade in over it
+function texture(source, ratio = source.width / source.height){
+  upload(1, shown || source);
+  upload(0, source);
+  oldAspect = shown ? aspect : ratio;
+  aspect = ratio;
+  fade = shown ? 0 : 1;
+  shown = source;
 }
 let picture = null;
 function tint(img){
@@ -87,8 +105,7 @@ function setPhoto(url, ratio){
     const small = document.createElement("canvas");
     small.width = small.height = 1024;
     small.getContext("2d").drawImage(img, 0, 0, small.width, small.height);
-    texture(small);
-    aspect = ratio || img.width / img.height;
+    texture(small, ratio || img.width / img.height);
     picture = small;
     tint(small);
   };
@@ -103,6 +120,7 @@ texture(start);
 function frame(now){
   const dt = (now - last) / 1000; last = now;
   if (playing) { pos += dt; warpTime += dt; }
+  fade = Math.min(1, fade + dt / 1.2);
   if (canvas.width !== innerWidth || canvas.height !== innerHeight) {
     canvas.width = innerWidth; canvas.height = innerHeight;
     gl.viewport(0, 0, innerWidth, innerHeight);
@@ -113,6 +131,8 @@ function frame(now){
   gl.uniform1f(U("R"), box.offsetWidth / 2);
   gl.uniform1f(U("t"), warpTime);
   gl.uniform1f(U("asp"), aspect);
+  gl.uniform1f(U("oldAsp"), oldAspect);
+  gl.uniform1f(U("fade"), fade);
   gl.uniform1f(U("scroll"), (warpTime * .03) % 2);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -244,6 +264,27 @@ addEventListener("pointerup", e => {
   if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5) skip(dx < 0 ? "next" : "previous");
 });
 
+// ----- Sleeve animation: the record slides out when the song changes -----
+let sleeve = null;
+function slideOut(url){
+  if (!url || document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const ease = { fill: "forwards", easing: "cubic-bezier(.2,.8,.2,1)" };
+  const old = sleeve;
+  if (old) old.animate({ transform: "translateX(-110vw)" }, { ...ease, duration: 600 }).onfinish = () => old.remove();
+  const box = sleeve = document.createElement("div");
+  box.className = "sleeve";
+  const disc = document.createElement("i"), art = new Image();
+  art.src = url; art.alt = "";
+  box.append(disc, art);
+  document.body.append(box);
+  box.animate([{ transform: "translateX(110vw)" }, { transform: "none" }], { ...ease, duration: 700 });
+  disc.animate([{ transform: "none" }, { transform: "translateX(48%) rotate(200deg)" }], { ...ease, duration: 1100, delay: 650 });
+  box.animate({ opacity: 0 }, { duration: 600, delay: 2800, fill: "forwards" }).onfinish = () => {
+    box.remove();
+    if (sleeve === box) sleeve = null;
+  };
+}
+
 // ----- What's playing -----
 function signedOut(message){
   localStorage.removeItem("token2"); localStorage.removeItem("refresh");
@@ -281,11 +322,13 @@ async function poll(){
         pos = data.progress_ms / 1000;
         if (song.id !== trackId) {
           trackId = song.id;
+          document.body.classList.add("changing");
+          setTimeout(() => document.body.classList.remove("changing"), 1300);
           duration = song.duration_ms / 1000;
           $("meta").textContent = [song.album.name, (song.album.release_date || "").slice(0, 4), song.explicit && "Explicit", "33⅓ RPM"].filter(Boolean).join(", ");
-          remember(song);
           setOffset(localStorage.getItem("offset:" + song.id) || 0);
           setPhoto(song.album.images[0]?.url || "");
+          slideOut(song.album.images[0]?.url);
           $("title").textContent = song.name + " by " + song.artists.map(a => a.name).join(", ");
           loadLyrics(song);
         }
@@ -334,22 +377,6 @@ async function search(song){
   const found = (await res.json()).sort((a, b) => gap(a) - gap(b));
   // Timestamps are only trusted when the length is close; otherwise use plain words
   return found.find(x => x.syncedLyrics && gap(x) < 5) || { plainLyrics: found.find(x => x.plainLyrics)?.plainLyrics };
-}
-
-// ----- Recent tracks -----
-let recent = [], playingNow = null;
-function remember(song){
-  if (playingNow) recent = [playingNow, ...recent.filter(r => r.id !== playingNow.id)];
-  playingNow = song;
-  recent = recent.filter(r => r.id !== song.id).slice(0, 4);
-  $("recent").replaceChildren(...recent.map(r => {
-    const link = document.createElement("a"), img = new Image();
-    link.href = r.external_urls?.spotify || "#"; link.target = "_blank"; link.rel = "noopener";
-    img.src = r.album.images.at(-1)?.url || "";
-    img.alt = img.title = r.name + " by " + r.artists[0].name;
-    link.append(img);
-    return link;
-  }));
 }
 
 // ----- Visibility, wake lock, ambient mode -----
