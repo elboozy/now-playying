@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Now playing</title>
+<style>
+body{margin:0;height:100vh;overflow:hidden;background:#000;color:#fff;font:14px system-ui,sans-serif;--r:min(50vw,65vh);--cx:0px;--cy:50vh}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+#record{position:fixed;width:calc(var(--r)*2);height:calc(var(--r)*2);left:calc(var(--cx) - var(--r));top:calc(var(--cy) - var(--r));border-radius:50%;
+ background:conic-gradient(#0000,#fff3,#0000 18%,#0000 50%,#fff3,#0000 68%),repeating-radial-gradient(circle,#0000 0 5px,#ffffff14 6px,#0000 7px);
+ border:2px solid #fff9;box-sizing:border-box;box-shadow:inset 0 0 30px #fff5,0 0 30px #0006;animation:spin 4s linear infinite;animation-play-state:paused}
+#record::before{content:"";position:absolute;inset:34%;border-radius:50%;border:1px solid #fff8}
+#record::after{content:"";position:absolute;inset:48.5%;border-radius:50%;border:2px solid #fffc}
+#record.on{animation-play-state:running}
+#arm{position:fixed;left:calc(var(--r) + 3vmin);top:calc(50vh - var(--r)*.7);width:5px;height:calc(var(--r)*.8);background:#ccc;transform-origin:50% 0;transition:transform 1s}
+#arm::before{content:"";position:absolute;width:30px;height:30px;border-radius:50%;background:#ccc;left:-12px;top:-15px}
+#arm::after{content:"";position:absolute;width:18px;height:38px;border-radius:3px;background:#eee;left:-6px;bottom:-10px}
+#record.on + #arm{transform:rotate(25deg)}
+@keyframes spin{to{transform:rotate(360deg)}}
+#side{position:fixed;right:0;top:0;bottom:0;width:44vw;display:flex;flex-direction:column;padding:16px 3vw;box-sizing:border-box;text-shadow:0 2px 8px #000}
+#lyrics{flex:1;min-height:0;overflow:hidden;position:relative;font:300 clamp(1.2rem,2.2vw,2rem)/1.8 system-ui,sans-serif}
+#lyrics p{margin:0;opacity:.45}
+#lyrics p.now{opacity:1}
+#lyrics p:first-child{margin-top:30vh}
+#lyrics p:last-child{margin-bottom:40vh}
+span{opacity:0;transition:opacity .25s}
+span.show{opacity:1}
+button{font:inherit;background:#0008;color:#fff;border:1px solid #fff;border-radius:99px;padding:9px 20px;cursor:pointer}
+input,textarea{display:block;margin:8px 0;max-width:100%;font:inherit;color:#fff}
+textarea{width:100%;background:#0008}
+@media(orientation:portrait){body{--r:min(50vh,70vw);--cx:50vw;--cy:0px}#arm{left:88vw;top:20px}#side{top:var(--r);width:100vw}}
+@media(prefers-reduced-motion:reduce){#record{animation:none}}
+html,body{touch-action:pan-y;overscroll-behavior:none;user-select:none}
+textarea{user-select:text}
+#arm{z-index:2;width:40px;margin-left:-17.5px;background:linear-gradient(#ccc,#ccc) center/5px 100% no-repeat;cursor:pointer;touch-action:none}
+#arm::before{left:5px}
+#arm::after{left:11px}
+</style>
+</head>
+<body>
+<canvas id="bg"></canvas>
+<div id="record"></div><div id="arm" role="button" tabindex="0" aria-label="Play or pause"></div>
+<div id="side">
+ <div id="title">Play a song on Spotify, then connect</div>
+ <div id="lyrics"></div>
+ <div><button id="login">Connect Spotify</button></div>
+ <details><summary>Use my own photo and words</summary>
+  <input id="photo" type="file" accept="image/*" aria-label="Photo">
+  <textarea id="own" placeholder="Paste lyrics, then click outside the box" aria-label="Lyrics"></textarea>
+ </details>
+</div>
+<script>
+const CLIENT_ID = "3560898793d649a7a9892ce6048b897d";
+const REDIRECT = location.origin + location.pathname;
+const $ = id => document.getElementById(id);
+let trackId = null, lines = [], manual = false, playing = false, pos = 0, last = performance.now(), active = -1;
+
+// ----- Spotify login (PKCE, no server or secret needed) -----
+const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)))
+  .replace(/\+/g,"-").replace(/\//g,"_").replace(/=/g,"");
+
+$("login").onclick = async () => {
+  const verifier = b64(crypto.getRandomValues(new Uint8Array(64)));
+  sessionStorage.setItem("verifier", verifier);
+  const challenge = b64(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+  location.href = "https://accounts.spotify.com/authorize?" + new URLSearchParams({
+    client_id: CLIENT_ID, response_type: "code", redirect_uri: REDIRECT,
+    scope: "user-read-currently-playing user-modify-playback-state",
+    code_challenge_method: "S256", code_challenge: challenge
+  });
+};
+
+async function getToken(params){
+  const res = await fetch("https://accounts.spotify.com/api/token", {
+    method: "POST",
+    body: new URLSearchParams({ client_id: CLIENT_ID, ...params })
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error_description || data.error);
+  sessionStorage.setItem("token2", data.access_token);
+  if (data.refresh_token) sessionStorage.setItem("refresh", data.refresh_token);
+}
+
+// ----- Warped background -----
+const canvas = $("bg"), gl = canvas.getContext("webgl");
+function shader(type, src){ const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, shader(gl.VERTEX_SHADER, "attribute vec2 a;void main(){gl_Position=vec4(a,0,1);}"));
+gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, `precision mediump float;
+uniform sampler2D img; uniform vec2 res, c; uniform float R, t, asp;
+void main(){
+  vec2 p = vec2(gl_FragCoord.x, res.y - gl_FragCoord.y), v = p - c;
+  float r = length(v), d = r / R;
+  if (d < 1.0) {
+    float a = (1.0 - d) * 1.6 + sin(d * 18.0 - t * 3.0) * .08;
+    v = mat2(cos(a), sin(a), -sin(a), cos(a)) * v * (.65 + .35 * d * d * d);
+    v += normalize(v + .001) * sin(r * .09 - t * 4.0) * 7.0;
+  }
+  float w = min(res.x, res.y * asp);
+  vec2 uv = (c + v - res * .5) / vec2(w, w / asp) + .5;
+  float inside = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
+  gl_FragColor = vec4(texture2D(img, uv).rgb * mix(.2, .75, inside), 1);
+}`));
+gl.linkProgram(prog); gl.useProgram(prog);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.MIRRORED_REPEAT);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+const U = n => gl.getUniformLocation(prog, n);
+let aspect = 1, warpTime = 0;
+function texture(source){
+  aspect = source.width / source.height;
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, source);
+}
+function setPhoto(url){
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  img.onload = () => {
+    const small = document.createElement("canvas");
+    small.width = small.height = 1024;
+    small.getContext("2d").drawImage(img, 0, 0, small.width, small.height);
+    texture(small);
+    aspect = img.width / img.height;
+  };
+  img.src = url;
+}
+const start = document.createElement("canvas"); start.width = start.height = 256;
+const g = start.getContext("2d");
+["#3a1c71","#d76d77","#ffaf7b","#1c6e8c"].forEach((c, i) => { g.fillStyle = c; g.fillRect(i * 64, 0, 64, 256); });
+texture(start);
+
+// ----- Animation: warp, word reveal, scroll -----
+function frame(now){
+  const dt = (now - last) / 1000; last = now;
+  if (playing) { pos += dt; warpTime += dt; }
+  if (canvas.width !== innerWidth || canvas.height !== innerHeight) {
+    canvas.width = innerWidth; canvas.height = innerHeight;
+    gl.viewport(0, 0, innerWidth, innerHeight);
+  }
+  const box = $("record");
+  gl.uniform2f(U("res"), innerWidth, innerHeight);
+  gl.uniform2f(U("c"), box.offsetLeft + box.offsetWidth / 2, box.offsetTop + box.offsetHeight / 2);
+  gl.uniform1f(U("R"), box.offsetWidth / 2);
+  gl.uniform1f(U("t"), warpTime);
+  gl.uniform1f(U("asp"), aspect);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  let current = -1;
+  lines.forEach((l, i) => { if (l.time <= pos) current = i; });
+  [...$("lyrics").children].forEach((p, i) => {
+    const l = lines[i], words = p.children;
+    const count = Math.ceil((pos - l.time) / l.length * words.length);
+    p.classList.toggle("now", i === current);
+    [...words].forEach((w, j) => w.classList.toggle("show", j < count));
+  });
+  if (current !== active) {
+    active = current;
+    const p = $("lyrics").children[current];
+    $("lyrics").scrollTo({ top: p ? p.offsetTop - $("lyrics").clientHeight * .4 : 0, behavior: "smooth" });
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+function setPlaying(on){ playing = on; $("record").classList.toggle("on", on); }
+
+// Each line: start time, text, and how long its words take to appear
+function show(list){
+  lines = list.map((l, i) => {
+    const words = l.text.split(/\s+/).length, gap = (list[i + 1]?.time ?? l.time + 5) - l.time;
+    return { ...l, length: Math.max(.3, Math.min(gap * .85, words * .5)) };
+  });
+  active = -2;
+  $("lyrics").replaceChildren(...lines.map(l => {
+    const p = document.createElement("p");
+    l.text.split(/\s+/).forEach(word => {
+      const w = document.createElement("span");
+      w.textContent = word;
+      p.append(w, " ");
+    });
+    return p;
+  }));
+}
+// Untimed text gets an estimated pace
+function timed(text){
+  let time = 0;
+  return text.split("\n").filter(t => t.trim()).map(t => {
+    const line = { time, text: t.trim() };
+    time += line.text.split(/\s+/).length * .5 + .5;
+    return line;
+  });
+}
+
+// ----- Controls: arm = play/pause, swipe = change song -----
+async function control(method, action){
+  const res = await fetch("https://api.spotify.com/v1/me/player/" + action, {
+    method, headers: { Authorization: "Bearer " + sessionStorage.getItem("token2") }
+  });
+  if (res.ok) return true;
+  const old = $("title").textContent;
+  $("title").textContent = res.status === 404 ? "Open Spotify and start a song first." :
+    "Spotify refused (error " + res.status + "). Controls need Premium.";
+  setTimeout(() => $("title").textContent = old, 4000);
+  return false;
+}
+async function toggle(on = !playing){
+  if (on === playing) return;
+  if (manual || await control("PUT", on ? "play" : "pause")) setPlaying(on);
+}
+function skip(action){
+  if (!manual && sessionStorage.getItem("token2")) control("POST", action);
+}
+let armX = 0, swipe = null;
+$("arm").onpointerdown = e => { armX = e.clientX; $("arm").setPointerCapture(e.pointerId); };
+$("arm").onpointerup = e => {
+  const dx = e.clientX - armX;
+  toggle(dx < -20 ? true : dx > 20 ? false : !playing);
+};
+$("arm").onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } };
+addEventListener("pointerdown", e => {
+  swipe = e.target.closest("#arm, button, input, textarea, summary") ? null : { x: e.clientX, y: e.clientY };
+});
+addEventListener("pointerup", e => {
+  if (!swipe) return;
+  const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+  swipe = null;
+  if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5) skip(dx < 0 ? "next" : "previous");
+});
+
+// ----- What's playing -----
+async function poll(){
+  if (manual) return;
+  try {
+    const res = await fetch("https://api.spotify.com/v1/me/player/currently-playing", {
+      headers: { Authorization: "Bearer " + sessionStorage.getItem("token2") }
+    });
+    if (res.status === 401) {
+      await getToken({ grant_type: "refresh_token", refresh_token: sessionStorage.getItem("refresh") });
+    } else if (res.status === 204) {
+      $("title").textContent = "Nothing is playing. Press play on Spotify.";
+      setPlaying(false);
+    } else if (res.ok) {
+      const data = await res.json(), song = data.item;
+      if (!manual && song && song.album) {
+        setPlaying(data.is_playing);
+        pos = data.progress_ms / 1000;
+        if (song.id !== trackId) {
+          trackId = song.id;
+          setPhoto(song.album.images[0]?.url || "");
+          $("title").textContent = song.name + " by " + song.artists.map(a => a.name).join(", ");
+          loadLyrics(song);
+        }
+      }
+    } else {
+      $("title").textContent = "Spotify said no (error " + res.status + "). Check your app settings.";
+    }
+  } catch (e) {
+    $("title").textContent = "Couldn't reach Spotify. Try connecting again.";
+  }
+  setTimeout(poll, 2000);
+}
+
+// ----- Lyrics (from LRCLIB, a community database) -----
+async function loadLyrics(song){
+  show([]);
+  const id = song.id;
+  try {
+    const res = await fetch("https://lrclib.net/api/get?" + new URLSearchParams({
+      track_name: song.name, artist_name: song.artists[0].name,
+      album_name: song.album.name, duration: Math.round(song.duration_ms / 1000)
+    }));
+    const data = res.ok ? await res.json() : {};
+    if (id !== trackId || manual) return;
+    if (data.syncedLyrics) {
+      show(data.syncedLyrics.split("\n").map(row => {
+        const m = row.match(/^\[(\d+):([\d.]+)\]\s*(.*)/);
+        return m && { time: m[1] * 60 + +m[2], text: m[3] || "♪" };
+      }).filter(Boolean));
+    } else {
+      show(timed(data.plainLyrics || "No lyrics found for this one."));
+    }
+  } catch (e) {
+    show(timed("Lyrics didn't load."));
+  }
+}
+
+// ----- Your own photo and words -----
+function own(){
+  manual = true; pos = 0; setPlaying(true);
+  $("title").textContent = "Your record";
+  show(timed($("own").value));
+}
+$("photo").onchange = e => { if (e.target.files[0]) { setPhoto(URL.createObjectURL(e.target.files[0])); own(); } };
+$("own").onchange = own;
+
+// ----- Start -----
+(async () => {
+  const code = new URLSearchParams(location.search).get("code");
+  try {
+    if (code) {
+      await getToken({ grant_type: "authorization_code", code, redirect_uri: REDIRECT,
+        code_verifier: sessionStorage.getItem("verifier") });
+      history.replaceState({}, "", REDIRECT);
+    }
+    if (sessionStorage.getItem("token2")) { $("login").hidden = true; poll(); }
+  } catch (e) {
+    $("title").textContent = "Login failed: " + e.message;
+  }
+})();
+</script>
+</body>
+</html>
