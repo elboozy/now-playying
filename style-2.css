@@ -1,0 +1,80 @@
+/* 1. Base layout, record and arm, followed by later additions that override them */
+body{margin:0;height:100vh;overflow:hidden;background:#000;color:#fff;font:14px system-ui,sans-serif;--r:min(50vw,65vh);--cx:0px;--cy:50vh}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+#record{position:fixed;width:calc(var(--r)*2);height:calc(var(--r)*2);left:calc(var(--cx) - var(--r));top:calc(var(--cy) - var(--r));border-radius:50%;
+ background:conic-gradient(#0000,#fff3,#0000 18%,#0000 50%,#fff3,#0000 68%),repeating-radial-gradient(circle,#0000 0 5px,#ffffff14 6px,#0000 7px);
+ border:2px solid #fff9;box-sizing:border-box;box-shadow:inset 0 0 30px #fff5,0 0 30px #0006;animation:spin 4s linear infinite;animation-play-state:paused}
+#record::before{content:"";position:absolute;inset:34%;border-radius:50%;border:1px solid #fff8}
+#record::after{content:"";position:absolute;inset:48.5%;border-radius:50%;border:2px solid #fffc}
+#record.on{animation-play-state:running}
+#arm{position:fixed;left:calc(var(--r) + 3vmin);top:calc(50vh - var(--r)*.7);width:5px;height:calc(var(--r)*.8);background:#ccc;transform-origin:50% 0;transition:transform 1s}
+#arm::before{content:"";position:absolute;width:30px;height:30px;border-radius:50%;background:#ccc;left:-12px;top:-15px}
+#arm::after{content:"";position:absolute;width:18px;height:38px;border-radius:3px;background:#eee;left:-6px;bottom:-10px}
+#record.on + #arm{transform:rotate(25deg)}
+@keyframes spin{to{transform:rotate(360deg)}}
+#side{position:fixed;right:0;top:0;bottom:0;width:44vw;display:flex;flex-direction:column;padding:16px 3vw;box-sizing:border-box;text-shadow:0 2px 8px #000}
+#lyrics{flex:1;min-height:0;overflow:hidden;position:relative;font:300 clamp(1.2rem,2.2vw,2rem)/1.8 system-ui,sans-serif}
+#lyrics p{margin:0;opacity:.45}
+#lyrics p.now{opacity:1}
+#lyrics p:first-child{margin-top:30vh}
+#lyrics p:last-child{margin-bottom:40vh}
+span{opacity:0;transition:opacity .25s}
+span.show{opacity:1}
+button{font:inherit;background:#0008;color:#fff;border:1px solid #fff;border-radius:99px;padding:9px 20px;cursor:pointer}
+input,textarea{display:block;margin:8px 0;max-width:100%;font:inherit;color:#fff}
+textarea{width:100%;background:#0008}
+@media(orientation:portrait){body{--r:min(50vh,70vw);--cx:50vw;--cy:0px}#arm{left:88vw;top:20px}#side{top:var(--r);width:100vw}}
+@media(prefers-reduced-motion:reduce){#record{animation:none}}
+html,body{touch-action:pan-y;overscroll-behavior:none;user-select:none}
+textarea{user-select:text}
+#arm{z-index:2;width:40px;margin-left:-17.5px;background:linear-gradient(#ccc,#ccc) center/5px 100% no-repeat;cursor:pointer;touch-action:none}
+#arm::before{left:5px}
+#arm::after{left:11px}
+details{position:fixed;right:12px;bottom:10px;z-index:3;text-align:right}
+summary{list-style:none;font-size:22px;opacity:.3;cursor:pointer;padding:4px 8px}
+summary::-webkit-details-marker{display:none}
+summary:hover,summary:focus-visible,details[open] summary{opacity:1}
+details[open]{width:min(280px,80vw);background:#000c;border-radius:12px;padding:10px}
+#lyrics{margin-top:12px;-webkit-mask-image:linear-gradient(#0000,#000 15%);mask-image:linear-gradient(#0000,#000 15%)}
+#lyrics{overflow-y:auto;scrollbar-width:none;overscroll-behavior:contain}
+#lyrics::-webkit-scrollbar{display:none}
+#lyrics.browsing span{opacity:1}
+#record{box-shadow:inset 0 0 30px #fff5,0 0 70px var(--tint,#0006);transition:box-shadow 1s}
+#record::before{background:radial-gradient(circle,var(--tint,#0000),#0000 70%);opacity:.6}
+input[type=range]{width:100%;margin:4px 0;accent-color:var(--tint,#fff)}
+#seek{height:3px}
+.row{display:flex;gap:8px;align-items:center;justify-content:space-between;font-size:12px;opacity:.75}
+.row input[type=range]{width:120px}
+[hidden]{display:none!important}
+details[open]{max-height:80vh;overflow:auto}
+details button,select,details input:not([type=file]){font:13px system-ui;padding:5px 10px;margin:3px 2px;color:#fff;background:#222;border:1px solid #666;border-radius:8px}
+#progress{opacity:0;transition:opacity .8s}
+body.awake #progress,#progress:focus-within{opacity:.55}
+.pill{display:flex;align-items:center;gap:8px;background:#111;border:1px solid #fff3;border-radius:99px;padding:6px 16px 6px 8px;margin:6px 0;font-size:11px;white-space:nowrap;text-shadow:none}
+#timing{width:max-content;padding-left:14px}
+.pill button{flex:none;width:28px;height:28px;padding:0;border:0;background:none;display:grid;place-items:center}
+.pill #play{background:#fff}
+.pill svg{width:14px;height:14px;fill:#fff}
+#play svg{fill:#111}
+#play .q,body.playing #play .p{display:none}
+body.playing #play .q{display:block}
+.pill input[type=range]{-webkit-appearance:none;appearance:none;flex:1;min-width:40px;width:80px;height:12px;margin:0;cursor:pointer;background:linear-gradient(90deg,#fff var(--p,50%),#555 0) center/100% 2px no-repeat}
+.pill input::-webkit-slider-runnable-track{height:12px}
+.pill input::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:10px;margin-top:1px;border-radius:50%;background:#fff}
+.pill input::-moz-range-thumb{width:10px;height:10px;border:0;border-radius:50%;background:#fff}
+body.awake #progress,#progress:focus-within{opacity:.9}
+#login,#back{background:#111;border-color:#fff3}
+#meta{font-size:11px;opacity:.6}
+#exit{display:none;position:fixed;right:12px;bottom:10px;z-index:4;font-size:11px;padding:5px 12px;opacity:0;transition:opacity .8s}
+body.ambient :is(#title,#meta,#progress,#login,#back,details){display:none}
+body.ambient #exit{display:block}
+body.ambient.awake #exit{opacity:.6}
+body.ambient #side{padding-top:0;padding-bottom:0}
+body.ambient #lyrics{margin:0;font-size:clamp(1.6rem,3.4vw,3.4rem)}
+@media(orientation:landscape){body.ambient{--r:min(50vw,72vh)}}
+body.changing #record.on + #arm{transform:none}
+#side{background:linear-gradient(90deg,#0000,#0009 25%,#000b)}
+@media(orientation:portrait){#side{background:linear-gradient(#0000,#0009 20%,#000b)}}
+.sleeve{position:fixed;z-index:5;left:50%;top:50%;--s:min(34vw,42vh);width:var(--s);height:var(--s);margin:calc(var(--s)/-2);pointer-events:none}
+.sleeve img{position:relative;width:100%;height:100%;object-fit:cover;border-radius:4px;box-shadow:0 20px 50px #000a}
+.sleeve i{position:absolute;inset:3%;border-radius:50%;background:radial-gradient(circle,#000 0 2%,var(--tint,#888) 2.5% 16%,#0000 16.5%),conic-gradient(#0000,#fff3,#0000 20%,#0000 50%,#fff3,#0000 70%),repeating-radial-gradient(circle,#090909 0 2px,#1c1c1c 3px);box-shadow:0 10px 30px #000a}
