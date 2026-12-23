@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Now playing</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="theme-color" content="#000000">
 <style>
 body{margin:0;height:100vh;overflow:hidden;background:#000;color:#fff;font:14px system-ui,sans-serif;--r:min(50vw,65vh);--cx:0px;--cy:50vh}
 canvas{position:fixed;inset:0;width:100%;height:100%}
@@ -45,6 +48,15 @@ details[open]{width:min(280px,80vw);background:#000c;border-radius:12px;padding:
 #lyrics{overflow-y:auto;scrollbar-width:none;overscroll-behavior:contain}
 #lyrics::-webkit-scrollbar{display:none}
 #lyrics.browsing span{opacity:1}
+#record{box-shadow:inset 0 0 30px #fff5,0 0 70px var(--tint,#0006);transition:box-shadow 1s}
+#record::before{background:radial-gradient(circle,var(--tint,#0000),#0000 70%);opacity:.6}
+input[type=range]{width:100%;margin:4px 0;accent-color:var(--tint,#fff)}
+#seek{height:3px}
+.row{display:flex;gap:8px;align-items:center;justify-content:space-between;font-size:12px;opacity:.75}
+.row input[type=range]{width:120px}
+[hidden]{display:none!important}
+details[open]{max-height:80vh;overflow:auto}
+details button,select,details input:not([type=file]){font:13px system-ui;padding:5px 10px;margin:3px 2px;color:#fff;background:#222;border:1px solid #666;border-radius:8px}
 </style>
 </head>
 <body>
@@ -53,10 +65,14 @@ details[open]{width:min(280px,80vw);background:#000c;border-radius:12px;padding:
 <div id="side">
  <div id="title">Play a song on Spotify, then connect</div>
  <div id="lyrics"></div>
- <div><button id="login">Connect Spotify</button></div>
+ <div id="progress" hidden><input id="seek" type="range" min="0" value="0" aria-label="Seek"><div class="row"><span class="show" id="time"></span><label>Lyrics timing <span class="show" id="offval">0.0s</span> <input id="offset" type="range" min="-2" max="2" step="0.1" value="0"></label></div></div>
+ <div><button id="login">Connect Spotify</button><button id="back" hidden>Back to Spotify</button></div>
  <details><summary aria-label="Use my own photo and words" title="Use my own photo and words">+</summary>
   <input id="photo" type="file" accept="image/*" aria-label="Photo">
   <textarea id="own" placeholder="Paste lyrics, then click outside the box" aria-label="Lyrics"></textarea>
+  <input id="name" placeholder="Preset name" aria-label="Preset name"><button id="save">Save</button><br>
+  <select id="presets" aria-label="Saved presets"></select><button id="load">Load</button><button id="del">Delete</button><br>
+  <button id="logout">Disconnect Spotify</button>
  </details>
 </div>
 <script>
@@ -76,6 +92,7 @@ $("login").onclick = async () => {
   location.href = "https://accounts.spotify.com/authorize?" + new URLSearchParams({
     client_id: CLIENT_ID, response_type: "code", redirect_uri: REDIRECT,
     scope: "user-read-currently-playing user-modify-playback-state",
+    show_dialog: "true",
     code_challenge_method: "S256", code_challenge: challenge
   });
 };
@@ -87,8 +104,8 @@ async function getToken(params){
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error_description || data.error);
-  sessionStorage.setItem("token2", data.access_token);
-  if (data.refresh_token) sessionStorage.setItem("refresh", data.refresh_token);
+  localStorage.setItem("token2", data.access_token);
+  if (data.refresh_token) localStorage.setItem("refresh", data.refresh_token);
 }
 
 // ----- Warped background -----
@@ -124,7 +141,21 @@ function texture(source){
   aspect = source.width / source.height;
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, source);
 }
-function setPhoto(url){
+let picture = null;
+function tint(img){
+  const c = document.createElement("canvas"); c.width = c.height = 32;
+  const x = c.getContext("2d"); x.drawImage(img, 0, 0, 32, 32);
+  const d = x.getImageData(0, 0, 32, 32).data, bins = {};
+  for (let i = 0; i < d.length; i += 4) {
+    const rgb = [d[i], d[i+1], d[i+2]], max = Math.max(...rgb), sat = max - Math.min(...rgb);
+    const key = rgb.map(v => v >> 6).join();
+    const b = bins[key] ||= { score: 0, n: 0, sum: [0,0,0] };
+    b.score += 1 + sat * sat * max / 1e5; b.n++; rgb.forEach((v, j) => b.sum[j] += v);
+  }
+  const best = Object.values(bins).sort((a, b) => b.score - a.score)[0];
+  document.body.style.setProperty("--tint", "rgb(" + best.sum.map(v => Math.round(v / best.n)) + ")");
+}
+function setPhoto(url, ratio){
   const img = new Image();
   img.crossOrigin = "anonymous";
   img.onload = () => {
@@ -132,7 +163,9 @@ function setPhoto(url){
     small.width = small.height = 1024;
     small.getContext("2d").drawImage(img, 0, 0, small.width, small.height);
     texture(small);
-    aspect = img.width / img.height;
+    aspect = ratio || img.width / img.height;
+    picture = small;
+    tint(small);
   };
   img.src = url;
 }
@@ -158,11 +191,13 @@ function frame(now){
   gl.uniform1f(U("scroll"), (warpTime * .03) % 2);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
+  const at = pos + offset;
+  progress();
   let current = -1;
-  lines.forEach((l, i) => { if (l.time <= pos) current = i; });
+  lines.forEach((l, i) => { if (l.time <= at) current = i; });
   [...$("lyrics").children].forEach((p, i) => {
     const l = lines[i], words = p.children;
-    const count = Math.ceil((pos - l.time) / l.length * words.length);
+    const count = Math.ceil((at - l.time) / l.length * words.length);
     p.classList.toggle("now", i === current);
     [...words].forEach((w, j) => w.classList.toggle("show", j < count));
   });
@@ -172,7 +207,8 @@ function frame(now){
   if (!browsing && current !== active) {
     active = current;
     const p = $("lyrics").children[current];
-    $("lyrics").scrollTo({ top: p ? p.offsetTop - $("lyrics").clientHeight * .4 : 0, behavior: "smooth" });
+    if (p) p.scrollIntoView({ behavior: "smooth", block: "center" });
+    else $("lyrics").scrollTo({ top: 0 });
   }
   requestAnimationFrame(frame);
 }
@@ -182,6 +218,32 @@ requestAnimationFrame(frame);
 let browseUntil = 0;
 for (const type of ["wheel", "touchmove"])
   $("lyrics").addEventListener(type, () => browseUntil = performance.now() + 4000, { passive: true });
+
+let offset = 0, duration = 0, seeking = false;
+const clock = t => Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
+function progress(){
+  $("progress").hidden = !trackId && !manual;
+  $("seek").hidden = $("time").hidden = manual;
+  if (manual || seeking) return;
+  const t = Math.min(pos, duration);
+  $("seek").max = duration; $("seek").value = t;
+  $("time").textContent = clock(t) + " / " + clock(duration) + " (-" + clock(duration - t) + ")";
+}
+function setOffset(v){
+  offset = +v; $("offset").value = v;
+  $("offval").textContent = (offset > 0 ? "+" : "") + offset.toFixed(1) + "s";
+  active = -2;
+}
+$("offset").oninput = e => {
+  setOffset(e.target.value);
+  if (!manual) localStorage.setItem("offset:" + trackId, offset);
+};
+$("seek").oninput = () => seeking = true;
+$("seek").onchange = async e => {
+  const t = +e.target.value;
+  if (await control("PUT", "seek?position_ms=" + Math.round(t * 1000))) pos = t;
+  seeking = false;
+};
 
 function setPlaying(on){ playing = on; $("record").classList.toggle("on", on); }
 
@@ -215,7 +277,7 @@ function timed(text){
 // ----- Controls: arm = play/pause, swipe = change song -----
 async function control(method, action){
   const res = await fetch("https://api.spotify.com/v1/me/player/" + action, {
-    method, headers: { Authorization: "Bearer " + sessionStorage.getItem("token2") }
+    method, headers: { Authorization: "Bearer " + localStorage.getItem("token2") }
   });
   if (res.ok) return true;
   const old = $("title").textContent;
@@ -229,7 +291,7 @@ async function toggle(on = !playing){
   if (manual || await control("PUT", on ? "play" : "pause")) setPlaying(on);
 }
 function skip(action){
-  if (!manual && sessionStorage.getItem("token2")) control("POST", action);
+  if (!manual && localStorage.getItem("token2")) control("POST", action);
 }
 let armX = 0, swipe = null;
 $("arm").onpointerdown = e => { armX = e.clientX; $("arm").setPointerCapture(e.pointerId); };
@@ -249,14 +311,16 @@ addEventListener("pointerup", e => {
 });
 
 // ----- What's playing -----
+let timer;
 async function poll(){
+  clearTimeout(timer);
   if (manual) return;
   try {
     const res = await fetch("https://api.spotify.com/v1/me/player/currently-playing", {
-      headers: { Authorization: "Bearer " + sessionStorage.getItem("token2") }
+      headers: { Authorization: "Bearer " + localStorage.getItem("token2") }
     });
     if (res.status === 401) {
-      await getToken({ grant_type: "refresh_token", refresh_token: sessionStorage.getItem("refresh") });
+      await getToken({ grant_type: "refresh_token", refresh_token: localStorage.getItem("refresh") });
     } else if (res.status === 204) {
       $("title").textContent = "Nothing is playing. Press play on Spotify.";
       setPlaying(false);
@@ -267,6 +331,8 @@ async function poll(){
         pos = data.progress_ms / 1000;
         if (song.id !== trackId) {
           trackId = song.id;
+          duration = song.duration_ms / 1000;
+          setOffset(localStorage.getItem("offset:" + song.id) || 0);
           setPhoto(song.album.images[0]?.url || "");
           $("title").textContent = song.name + " by " + song.artists.map(a => a.name).join(", ");
           loadLyrics(song);
@@ -278,7 +344,8 @@ async function poll(){
   } catch (e) {
     $("title").textContent = "Couldn't reach Spotify. Try connecting again.";
   }
-  setTimeout(poll, 2000);
+  clearTimeout(timer);
+  timer = setTimeout(poll, 2000);
 }
 
 // ----- Lyrics (from LRCLIB, a community database) -----
@@ -307,12 +374,42 @@ async function loadLyrics(song){
 
 // ----- Your own photo and words -----
 function own(){
-  manual = true; pos = 0; setPlaying(true);
+  manual = true; pos = 0; setOffset(0); setPlaying(true);
+  $("back").hidden = !localStorage.getItem("token2");
   $("title").textContent = "Your record";
   show(timed($("own").value));
 }
 $("photo").onchange = e => { if (e.target.files[0]) { setPhoto(URL.createObjectURL(e.target.files[0])); own(); } };
 $("own").onchange = own;
+
+$("back").onclick = () => {
+  manual = false; trackId = null; $("back").hidden = true;
+  show([]); setPlaying(false); poll();
+};
+$("logout").onclick = () => {
+  localStorage.removeItem("token2"); localStorage.removeItem("refresh");
+  location.href = REDIRECT;
+};
+const presets = () => JSON.parse(localStorage.getItem("presets") || "{}");
+function store(all){
+  try { localStorage.setItem("presets", JSON.stringify(all)); }
+  catch (e) { alert("Storage is full. Delete a preset and try again."); }
+  $("presets").replaceChildren(...Object.keys(presets()).map(n => new Option(n)));
+}
+$("save").onclick = () => {
+  const name = $("name").value.trim();
+  if (!name) return $("name").focus();
+  store({ ...presets(), [name]: { text: $("own").value, photo: picture?.toDataURL("image/jpeg", .8), ratio: aspect } });
+};
+$("load").onclick = () => {
+  const p = presets()[$("presets").value];
+  if (!p) return;
+  $("own").value = p.text;
+  if (p.photo) setPhoto(p.photo, p.ratio);
+  own();
+};
+$("del").onclick = () => { const all = presets(); delete all[$("presets").value]; store(all); };
+store(presets());
 
 // ----- Start -----
 (async () => {
@@ -323,7 +420,8 @@ $("own").onchange = own;
         code_verifier: sessionStorage.getItem("verifier") });
       history.replaceState({}, "", REDIRECT);
     }
-    if (sessionStorage.getItem("token2")) { $("login").hidden = true; poll(); }
+    if (localStorage.getItem("token2")) { $("login").hidden = true; poll(); }
+    $("logout").hidden = !localStorage.getItem("token2");
   } catch (e) {
     $("title").textContent = "Login failed: " + e.message;
   }
