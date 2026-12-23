@@ -245,6 +245,12 @@ addEventListener("pointerup", e => {
 });
 
 // ----- What's playing -----
+function signedOut(message){
+  localStorage.removeItem("token2"); localStorage.removeItem("refresh");
+  $("title").textContent = message;
+  $("login").hidden = false; $("logout").hidden = true;
+  setPlaying(false);
+}
 let timer;
 async function poll(){
   clearTimeout(timer);
@@ -257,7 +263,14 @@ async function poll(){
     if (res.status === 429) {
       wait = 30000;
     } else if (res.status === 401) {
-      await getToken({ grant_type: "refresh_token", refresh_token: localStorage.getItem("refresh") });
+      try {
+        await getToken({ grant_type: "refresh_token", refresh_token: localStorage.getItem("refresh") });
+      } catch (e) {
+        if (!(e instanceof TypeError)) return signedOut("Your Spotify login expired. Connect again.");
+        throw e;
+      }
+    } else if (res.status === 403) {
+      return signedOut("Spotify refused this account. Check it has access to your app, then connect again.");
     } else if (res.status === 204) {
       $("title").textContent = "Nothing is playing. Press play on Spotify.";
       setPlaying(false);
