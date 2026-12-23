@@ -36,6 +36,11 @@ textarea{user-select:text}
 #arm{z-index:2;width:40px;margin-left:-17.5px;background:linear-gradient(#ccc,#ccc) center/5px 100% no-repeat;cursor:pointer;touch-action:none}
 #arm::before{left:5px}
 #arm::after{left:11px}
+details{position:fixed;right:12px;bottom:10px;z-index:3;text-align:right}
+summary{list-style:none;font-size:22px;opacity:.3;cursor:pointer;padding:4px 8px}
+summary::-webkit-details-marker{display:none}
+summary:hover,summary:focus-visible,details[open] summary{opacity:1}
+details[open]{width:min(280px,80vw);background:#000c;border-radius:12px;padding:10px}
 </style>
 </head>
 <body>
@@ -45,7 +50,7 @@ textarea{user-select:text}
  <div id="title">Play a song on Spotify, then connect</div>
  <div id="lyrics"></div>
  <div><button id="login">Connect Spotify</button></div>
- <details><summary>Use my own photo and words</summary>
+ <details><summary aria-label="Use my own photo and words" title="Use my own photo and words">+</summary>
   <input id="photo" type="file" accept="image/*" aria-label="Photo">
   <textarea id="own" placeholder="Paste lyrics, then click outside the box" aria-label="Lyrics"></textarea>
  </details>
