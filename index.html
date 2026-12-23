@@ -42,6 +42,9 @@ summary::-webkit-details-marker{display:none}
 summary:hover,summary:focus-visible,details[open] summary{opacity:1}
 details[open]{width:min(280px,80vw);background:#000c;border-radius:12px;padding:10px}
 #lyrics{margin-top:12px;-webkit-mask-image:linear-gradient(#0000,#000 15%);mask-image:linear-gradient(#0000,#000 15%)}
+#lyrics{overflow-y:auto;scrollbar-width:none;overscroll-behavior:contain}
+#lyrics::-webkit-scrollbar{display:none}
+#lyrics.browsing span{opacity:1}
 </style>
 </head>
 <body>
@@ -94,7 +97,7 @@ function shader(type, src){ const s = gl.createShader(type); gl.shaderSource(s, 
 const prog = gl.createProgram();
 gl.attachShader(prog, shader(gl.VERTEX_SHADER, "attribute vec2 a;void main(){gl_Position=vec4(a,0,1);}"));
 gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, `precision mediump float;
-uniform sampler2D img; uniform vec2 res, c; uniform float R, t, asp;
+uniform sampler2D img; uniform vec2 res, c; uniform float R, t, asp, scroll;
 void main(){
   vec2 p = vec2(gl_FragCoord.x, res.y - gl_FragCoord.y), v = p - c;
   float r = length(v), d = r / R;
@@ -105,6 +108,7 @@ void main(){
   }
   float w = min(res.x, res.y * asp);
   vec2 uv = (c + v - res * .5) / vec2(w, w / asp) + .5;
+  uv.x += scroll;
   gl_FragColor = vec4(texture2D(img, uv).rgb * .7, 1);
 }`));
 gl.linkProgram(prog); gl.useProgram(prog);
@@ -151,6 +155,7 @@ function frame(now){
   gl.uniform1f(U("R"), box.offsetWidth / 2);
   gl.uniform1f(U("t"), warpTime);
   gl.uniform1f(U("asp"), aspect);
+  gl.uniform1f(U("scroll"), (warpTime * .03) % 2);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
   let current = -1;
@@ -161,7 +166,10 @@ function frame(now){
     p.classList.toggle("now", i === current);
     [...words].forEach((w, j) => w.classList.toggle("show", j < count));
   });
-  if (current !== active) {
+  const browsing = now < browseUntil;
+  if ($("lyrics").classList.contains("browsing") && !browsing) active = -2;
+  $("lyrics").classList.toggle("browsing", browsing);
+  if (!browsing && current !== active) {
     active = current;
     const p = $("lyrics").children[current];
     $("lyrics").scrollTo({ top: p ? p.offsetTop - $("lyrics").clientHeight * .4 : 0, behavior: "smooth" });
@@ -169,6 +177,11 @@ function frame(now){
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+// Scrolling by hand pauses the auto-scroll for 4 seconds
+let browseUntil = 0;
+for (const type of ["wheel", "touchmove"])
+  $("lyrics").addEventListener(type, () => browseUntil = performance.now() + 4000, { passive: true });
 
 function setPlaying(on){ playing = on; $("record").classList.toggle("on", on); }
 
