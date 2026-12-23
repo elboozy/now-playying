@@ -82,3 +82,19 @@ body.changing #record.on + #arm{transform:none}
 #arm{background:linear-gradient(90deg,#555,#eee 40%,#999 65%,#444) center/7px 100% no-repeat;filter:drop-shadow(8px 10px 6px #0009)}
 #arm::before{width:46px;height:46px;left:-3px;top:-23px;background:radial-gradient(circle,#eee 0 5px,#333 6px 9px,#bbb 10px 14px,#0000 15px),conic-gradient(#777,#eee,#666,#ddd,#555,#eee,#777)}
 #arm::after{width:22px;height:40px;left:9px;bottom:-14px;border-radius:4px 4px 8px 8px;transform:rotate(18deg);background:linear-gradient(#0000 0 70%,var(--tint,#c33) 70% 80%,#0000 80%),linear-gradient(90deg,#222,#666 45%,#1a1a1a)}
+/* Typography and hierarchy */
+body,#lyrics,button,input,textarea,select{font-family:Manrope,system-ui,sans-serif}
+#title b{display:block;font-size:clamp(1.5rem,2.6vw,2.4rem);line-height:1.2;font-weight:700}
+#title span{display:block;opacity:.8;font-size:1rem}
+#meta{margin:4px 0 0;letter-spacing:.04em;opacity:.45}
+#lyrics{font-weight:600}
+/* Words fill from left to right, and lines blur the further they are from the current one */
+#lyrics p{opacity:.7;filter:blur(calc(var(--d,0) * .7px)) drop-shadow(0 2px 6px #000a);transition:filter .5s,opacity .5s}
+#lyrics p.now{opacity:1}
+#lyrics span{opacity:1;color:transparent;text-shadow:none;background:linear-gradient(90deg,#fff 50%,#fff5 50%) 100% 0/200% 100%;-webkit-background-clip:text;background-clip:text;transition:background-position .45s linear}
+#lyrics span.show,#lyrics.browsing span{background-position:0 0}
+#lyrics.browsing p{filter:drop-shadow(0 2px 6px #000a)}
+/* Idle: hide the cursor and the corner button */
+body:not(.awake),body:not(.awake) *{cursor:none!important}
+details{transition:opacity .8s}
+body:not(.awake) details:not([open]){opacity:0}

@@ -144,6 +144,7 @@ function frame(now){
     const l = lines[i], words = p.children;
     const count = Math.ceil((at - l.time) / l.length * words.length);
     p.classList.toggle("now", i === current);
+    p.style.setProperty("--d", current < 0 ? 0 : Math.min(Math.abs(i - current), 4));
     [...words].forEach((w, j) => w.classList.toggle("show", j < count));
   });
   const browsing = now < browseUntil;
@@ -234,10 +235,10 @@ async function control(method, action){
     method, headers: { Authorization: "Bearer " + localStorage.getItem("token2") }
   });
   if (res.ok) { clearTimeout(timer); timer = setTimeout(poll, 600); return true; }
-  const old = $("title").textContent;
+  const old = [...$("title").childNodes];
   $("title").textContent = res.status === 404 ? "Open Spotify and start a song first." :
     "Spotify refused (error " + res.status + "). Controls need Premium.";
-  setTimeout(() => $("title").textContent = old, 4000);
+  setTimeout(() => $("title").replaceChildren(...old), 4000);
   return false;
 }
 async function toggle(on = !playing){
@@ -329,7 +330,10 @@ async function poll(){
           setOffset(localStorage.getItem("offset:" + song.id) || 0);
           setPhoto(song.album.images[0]?.url || "");
           slideOut(song.album.images[0]?.url);
-          $("title").textContent = song.name + " by " + song.artists.map(a => a.name).join(", ");
+          const name = document.createElement("b"), artist = document.createElement("span");
+          name.textContent = song.name;
+          artist.textContent = song.artists.map(a => a.name).join(", ");
+          $("title").replaceChildren(name, " ", artist);
           loadLyrics(song);
         }
       }
@@ -484,6 +488,8 @@ function wake(){
   sleep = setTimeout(() => { document.body.classList.remove("awake"); document.activeElement?.closest("#progress") && document.activeElement.blur(); }, 3000);
 }
 for (const type of ["pointermove", "pointerdown", "keydown", "input"]) addEventListener(type, wake);
+
+wake();
 
 // ----- Start -----
 (async () => {
