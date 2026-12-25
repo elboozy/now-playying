@@ -99,3 +99,5 @@ body:not(.awake),body:not(.awake) *{cursor:none!important}
 details{transition:opacity .8s}
 body:not(.awake) details:not([open]){opacity:0}
 body.idle #side{background:none}
+#lyrics{transition:opacity .5s}
+body.idle #lyrics{opacity:0;pointer-events:none}

@@ -124,7 +124,7 @@ catImage.onload = () => {
   c.getContext("2d").drawImage(catImage, 0, 0, 1024, 1024);
   idleCat = { source: c, ratio: catImage.width / catImage.height };
 };
-catImage.src = "surfer.jpg";
+catImage.src = "waves.jpg";
 
 // ----- Animation: warp, word reveal, scroll -----
 function frame(now){
