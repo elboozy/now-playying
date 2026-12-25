@@ -116,7 +116,7 @@ const g = start.getContext("2d");
 ["#3a1c71","#d76d77","#ffaf7b","#1c6e8c"].forEach((c, i) => { g.fillStyle = c; g.fillRect(i * 64, 0, 64, 256); });
 texture(start);
 
-// The cat fills the background while nothing is playing
+// The waiting picture fills the background while nothing is playing
 let art = { source: start, ratio: 1 }, idleCat = null, scrolled = 0;
 const catImage = new Image();
 catImage.onload = () => {
@@ -124,7 +124,7 @@ catImage.onload = () => {
   c.getContext("2d").drawImage(catImage, 0, 0, 1024, 1024);
   idleCat = { source: c, ratio: catImage.width / catImage.height };
 };
-catImage.src = "cat.jpg";
+catImage.src = "surfer.jpg";
 
 // ----- Animation: warp, word reveal, scroll -----
 function frame(now){
@@ -141,6 +141,7 @@ function frame(now){
   gl.uniform1f(U("R"), box.offsetWidth / 2);
   gl.uniform1f(U("t"), warpTime);
   const idle = !manual && !playing && idleCat, wanted = idle || art;
+  document.body.classList.toggle("idle", !!idle);
   if (shown !== wanted.source) {
     gl.uniform1f(U("oldScroll"), scrolled);
     texture(wanted.source, wanted.ratio);

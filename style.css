@@ -98,3 +98,4 @@ body,#lyrics,button,input,textarea,select{font-family:Manrope,system-ui,sans-ser
 body:not(.awake),body:not(.awake) *{cursor:none!important}
 details{transition:opacity .8s}
 body:not(.awake) details:not([open]){opacity:0}
+body.idle #side{background:none}
